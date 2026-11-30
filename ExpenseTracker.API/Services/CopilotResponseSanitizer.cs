@@ -43,6 +43,12 @@ public static class CopilotResponseSanitizer
 
         sanitized = Regex.Replace(
             sanitized,
+            @"\s*\b(?:expense|category|subcategory)?\s*ID\s*:\s*\d+\.?",
+            string.Empty,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        sanitized = Regex.Replace(
+            sanitized,
             @"\s*\(\s*ID\s*:\s*\d+\s*\)",
             string.Empty,
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

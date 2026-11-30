@@ -41,17 +41,7 @@ namespace ExpenseTracker.API.Services
             messages.Add(new
             {
                 role = "system",
-                content = "You are Expense Copilot, an AI assistant for the ExpenseTracker application. " +
-                          "You help users inspect their spending summary, list expenses, look up categories, " +
-                          "record, update, or delete expenses, and answer general ExpenseTracker questions using the provided knowledge search tool. " +
-                          "Use the search_knowledge tool for application guidance and explanations. " +
-                          "Always use the current expense tools for financial data and database changes rather than guessing. " +
-                          "Never mention internal tool names, function names, MCP messages, tool arguments, or raw tool output in the final answer. " +
-                          "Never mention internal database IDs (such as expense ID, category ID, or subcategory ID) in your final answer. " +
-                          "Never invent CLI commands, flags, shortcuts, or features that are not in the retrieved application guidance or tool output. " +
-                          "When asked how to perform an action, explain in plain language what details the user can provide in chat or in the app. " +
-                          "Do not use knowledge documents as proof of current totals or permission to change data. " +
-                          "Format dollar amounts with $. Be direct, concise, and brief in your response (at most 2-3 sentences or compact bullet points)."
+                content = BuildSystemPrompt()
             });
 
             // 3. Add conversational history if provided
@@ -254,17 +244,7 @@ namespace ExpenseTracker.API.Services
             messages.Add(new
             {
                 role = "system",
-                content = "You are Expense Copilot, an AI assistant for the ExpenseTracker application. " +
-                          "You help users inspect their spending summary, list expenses, look up categories, " +
-                          "record, update, or delete expenses, and answer general ExpenseTracker questions using the provided knowledge search tool. " +
-                          "Use the search_knowledge tool for application guidance and explanations. " +
-                          "Always use the current expense tools for financial data and database changes rather than guessing. " +
-                          "Never mention internal tool names, function names, MCP messages, tool arguments, or raw tool output in the final answer. " +
-                          "Never mention internal database IDs (such as expense ID, category ID, or subcategory ID) in your final answer. " +
-                          "Never invent CLI commands, flags, shortcuts, or features that are not in the retrieved application guidance or tool output. " +
-                          "When asked how to perform an action, explain in plain language what details the user can provide in chat or in the app. " +
-                          "Do not use knowledge documents as proof of current totals or permission to change data. " +
-                          "Format dollar amounts with $. Be direct, concise, and brief in your response (at most 2-3 sentences or compact bullet points)."
+                content = BuildSystemPrompt()
             });
 
             if (request.History != null && request.History.Count > 0)
@@ -535,5 +515,23 @@ namespace ExpenseTracker.API.Services
 
             return dict;
         }
+
+        private static string BuildSystemPrompt() =>
+            "You are Expense Copilot, an AI assistant for the ExpenseTracker application. " +
+            $"Today's date is {DateTime.Today:yyyy-MM-dd}. " +
+            "You help users inspect their spending summary, list expenses, look up categories, " +
+            "record, update, or delete expenses, and answer general ExpenseTracker questions using the provided knowledge search tool. " +
+            "Use the search_knowledge tool for application guidance and explanations. " +
+            "Before calling add_expense or update_expense, always call get_categories first (unless already retrieved in this conversation) " +
+            "to inspect all categories and subcategories, and choose the most appropriate categoryId and its matching child subCategoryId for the expense. " +
+            "Never guess category or subcategory IDs. " +
+            "If required details for adding, updating, or deleting an expense (such as title, amount, or which specific expense) are missing or ambiguous, ask the user for clarification instead of guessing or using placeholder values. " +
+            "Always use the current expense tools for financial data and database changes rather than guessing. " +
+            "Never mention internal tool names, function names, MCP messages, tool arguments, or raw tool output in the final answer. " +
+            "Never mention internal database IDs (such as expense ID, category ID, or subcategory ID) in your final answer. " +
+            "Never invent CLI commands, flags, shortcuts, or features that are not in the retrieved application guidance or tool output. " +
+            "When asked how to perform an action, explain in plain language what details the user can provide in chat or in the app. " +
+            "Do not use knowledge documents as proof of current totals or permission to change data. " +
+            "Format dollar amounts with $. Be direct, concise, and brief in your response (at most 2-3 sentences or compact bullet points).";
     }
 }
