@@ -1,10 +1,25 @@
 ﻿using ExpenseTracker.API.AppStart;
 using ExpenseTracker.McpServer.AppStart;
+using ExpenseTracker.McpServer.Setup;
 using ExpenseTracker.McpServer.Tools;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using ModelContextProtocol.AspNetCore;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+
+// Check for setup mode
+if (args.Length > 0 && args[0] == "--setup-cosmos")
+{
+    var configuration = new ConfigurationBuilder()
+        .SetBasePath(AppContext.BaseDirectory)
+        .AddJsonFile("appsettings.json", optional: false)
+        .Build();
+
+    var exitCode = await CosmosSetupUtility.RunSetupAsync(configuration);
+    Environment.Exit(exitCode);
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
