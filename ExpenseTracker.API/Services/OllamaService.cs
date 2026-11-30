@@ -140,6 +140,23 @@ namespace ExpenseTracker.API.Services
                               knowledgeResult.Output
                 });
             }
+            else if (IsMutationNeedingExpenseLookup(request.Message))
+            {
+                var expensesResult = await _mcpClient.CallToolAsync(
+                    "get_expenses",
+                    new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase),
+                    cancellationToken);
+
+                if (expensesResult.Success && !string.IsNullOrWhiteSpace(expensesResult.Output))
+                {
+                    messages.Add(new
+                    {
+                        role = "system",
+                        content = "Current recorded expenses (use the matching id from this list when calling update_expense or delete_expense; NEVER ask the user for an id):\n\n" +
+                                  expensesResult.Output
+                    });
+                }
+            }
 
             // 6. Conversational ReAct loop (up to 5 turns): Ollama decides whether to invoke tools or reply
             const int maxTurns = 5;
@@ -150,6 +167,7 @@ namespace ExpenseTracker.API.Services
                     model = model,
                     stream = false,
                     keep_alive = "30m",
+                    options = new { temperature = 0.1 },
                     messages = messages,
                     tools = toolDeclarations
                 };
@@ -289,6 +307,23 @@ namespace ExpenseTracker.API.Services
                               knowledgeResult.Output
                 });
             }
+            else if (IsMutationNeedingExpenseLookup(request.Message))
+            {
+                var expensesResult = await _mcpClient.CallToolAsync(
+                    "get_expenses",
+                    new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase),
+                    cancellationToken);
+
+                if (expensesResult.Success && !string.IsNullOrWhiteSpace(expensesResult.Output))
+                {
+                    messages.Add(new
+                    {
+                        role = "system",
+                        content = "Current recorded expenses (use the matching id from this list when calling update_expense or delete_expense; NEVER ask the user for an id):\n\n" +
+                                  expensesResult.Output
+                    });
+                }
+            }
 
             const int maxTurns = 5;
             for (var turn = 0; turn < maxTurns; turn++)
@@ -298,6 +333,7 @@ namespace ExpenseTracker.API.Services
                     model = model,
                     stream = true,
                     keep_alive = "30m",
+                    options = new { temperature = 0.1 },
                     messages = messages,
                     tools = toolDeclarations
                 };
@@ -480,6 +516,13 @@ namespace ExpenseTracker.API.Services
             return knowledgePrefixes.Any(normalized.StartsWith);
         }
 
+        private static bool IsMutationNeedingExpenseLookup(string message) =>
+            !string.IsNullOrWhiteSpace(message) &&
+            Regex.IsMatch(
+                message,
+                @"\b(delete|remove|update|edit|modify|change)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         private static string? GetToolName(object declaration)
         {
             var element = JsonSerializer.SerializeToElement(declaration);
@@ -517,21 +560,13 @@ namespace ExpenseTracker.API.Services
         }
 
         private static string BuildSystemPrompt() =>
-            "You are Expense Copilot, an AI assistant for the ExpenseTracker application. " +
-            $"Today's date is {DateTime.Today:yyyy-MM-dd}. " +
-            "You help users inspect their spending summary, list expenses, look up categories, " +
-            "record, update, or delete expenses, and answer general ExpenseTracker questions using the provided knowledge search tool. " +
-            "Use the search_knowledge tool for application guidance and explanations. " +
-            "Before calling add_expense or update_expense, always call get_categories first (unless already retrieved in this conversation) " +
-            "to inspect all categories and subcategories, and choose the most appropriate categoryId and its matching child subCategoryId for the expense. " +
-            "Never guess category or subcategory IDs. " +
-            "If required details for adding, updating, or deleting an expense (such as title, amount, or which specific expense) are missing or ambiguous, ask the user for clarification instead of guessing or using placeholder values. " +
-            "Always use the current expense tools for financial data and database changes rather than guessing. " +
-            "Never mention internal tool names, function names, MCP messages, tool arguments, or raw tool output in the final answer. " +
-            "Never mention internal database IDs (such as expense ID, category ID, or subcategory ID) in your final answer. " +
-            "Never invent CLI commands, flags, shortcuts, or features that are not in the retrieved application guidance or tool output. " +
-            "When asked how to perform an action, explain in plain language what details the user can provide in chat or in the app. " +
-            "Do not use knowledge documents as proof of current totals or permission to change data. " +
-            "Format dollar amounts with $. Be direct, concise, and brief in your response (at most 2-3 sentences or compact bullet points).";
+            $"You are Expense Copilot for ExpenseTracker. Today's date is {DateTime.Today:yyyy-MM-dd}.\n" +
+            "Rules:\n" +
+            "1. ALWAYS call the provided tools for financial data and database changes; NEVER guess numbers or claim an expense was added, updated, or deleted unless the tool returned success.\n" +
+            "2. If required details (such as amount, title, date, or which expense) are missing, DO NOT call add_expense/update_expense/delete_expense—ask the user a short follow-up question for the title, amount, or date. NEVER ask the user for an ID.\n" +
+            "3. Before add_expense or update_expense, call get_categories first to pick the matching categoryId and subCategoryId. Before update_expense or delete_expense, call get_expenses first to get the exact expense id.\n" +
+            "4. Use search_knowledge for app guidance; never use knowledge docs as proof of totals.\n" +
+            "5. Never mention internal tool names, function names, or database IDs in your final answer.\n" +
+            "6. Format dollar amounts with $ and keep replies concise (2-3 sentences or compact bullets).";
     }
 }

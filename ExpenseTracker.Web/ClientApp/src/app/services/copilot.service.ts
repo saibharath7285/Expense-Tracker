@@ -28,6 +28,11 @@ export class CopilotService {
   private readonly endpoint = `${environment.api}/api/copilot/chat`;
   private readonly streamEndpoint = `${environment.api}/api/copilot/chat/stream`;
 
+  messages: ChatMessage[] = [];
+  draftInput = '';
+  activeTab: 'copilot' | 'manual' = 'copilot';
+  isLoading = false;
+
   constructor(private readonly http: HttpClient) {}
 
   chat(request: CopilotChatRequest): Observable<CopilotChatResponse> {
