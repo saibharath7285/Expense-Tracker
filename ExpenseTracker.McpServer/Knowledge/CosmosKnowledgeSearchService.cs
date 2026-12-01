@@ -1,24 +1,19 @@
-using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using ExpenseTracker.McpServer.Entities;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Newtonsoft.Json;
 
 namespace ExpenseTracker.McpServer.Knowledge;
 
-/// <summary>
-/// Stores and searches knowledge chunks in Azure Cosmos DB for NoSQL
-/// using native vector indexing and similarity search.
-/// </summary>
 public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
 {
     private const int DefaultLimit = 5;
     private const int MaximumLimit = 10;
     private const int ExpectedVectorDimensions = 768;
-    private const string ContainerId = "knowledge";
-    private const string PartitionKey = "/source";
 
     private readonly Container _container;
     private readonly IEmbeddingGenerator _embeddingGenerator;
@@ -31,19 +26,18 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
 
     public CosmosKnowledgeSearchService(
         CosmosClient cosmosClient,
-        string databaseId,
         IEmbeddingGenerator embeddingGenerator,
         MarkdownKnowledgeLoader chunkLoader,
-        IOptions<KnowledgeOptions> options,
+        IOptions<CosmosOptions> cosmosOptions,
+        IOptions<KnowledgeOptions> knowledgeOptions,
         ILogger<CosmosKnowledgeSearchService> logger)
     {
-        _embeddingGenerator = embeddingGenerator ?? throw new ArgumentNullException(nameof(embeddingGenerator));
-        _chunkLoader = chunkLoader ?? throw new ArgumentNullException(nameof(chunkLoader));
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _minSimilarity = options.Value.MinSimilarity;
-
-        var database = cosmosClient.GetDatabase(databaseId);
-        _container = database.GetContainer(ContainerId);
+        var cosmos = cosmosOptions.Value;
+        _container = cosmosClient.GetContainer(cosmos.DatabaseName, cosmos.ContainerName);
+        _embeddingGenerator = embeddingGenerator;
+        _chunkLoader = chunkLoader;
+        _logger = logger;
+        _minSimilarity = knowledgeOptions.Value.MinSimilarity;
 
         _chunkLoader.KnowledgeChanged += () => _synced = false;
     }
@@ -54,14 +48,9 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(query))
-        {
             return Array.Empty<KnowledgeMatch>();
-        }
 
-        var resultLimit = Math.Clamp(
-            limit <= 0 ? DefaultLimit : limit,
-            1,
-            MaximumLimit);
+        var resultLimit = Math.Clamp(limit <= 0 ? DefaultLimit : limit, 1, MaximumLimit);
 
         await EnsureSyncedAsync(cancellationToken);
 
@@ -69,26 +58,46 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
         if (queryEmbedding.Length != ExpectedVectorDimensions)
         {
             throw new InvalidOperationException(
-                $"Query embedding dimension ({queryEmbedding.Length}) does not match stored vector dimension ({ExpectedVectorDimensions}).");
+                $"Query embedding dimension ({queryEmbedding.Length}) does not match {ExpectedVectorDimensions}.");
         }
 
-        return await QueryVectorMatchesAsync(queryEmbedding, resultLimit, cancellationToken);
+        var sql = new QueryDefinition(
+            "SELECT TOP @limit c.source, c.section, c.content, " +
+            "VectorDistance(c.embedding, @queryVector) AS similarity " +
+            "FROM c " +
+            "ORDER BY VectorDistance(c.embedding, @queryVector)")
+            .WithParameter("@limit", resultLimit)
+            .WithParameter("@queryVector", queryEmbedding);
+
+        var matches = new List<KnowledgeMatch>();
+        using var iterator = _container.GetItemQueryIterator<CosmosSearchResult>(sql);
+        while (iterator.HasMoreResults)
+        {
+            var page = await iterator.ReadNextAsync(cancellationToken);
+            foreach (var item in page)
+            {
+                if (item.Similarity >= _minSimilarity)
+                {
+                    matches.Add(new KnowledgeMatch(
+                        item.Source,
+                        item.Section,
+                        item.Content,
+                        Math.Round(item.Similarity, 4)));
+                }
+            }
+        }
+
+        return matches;
     }
 
     private async Task EnsureSyncedAsync(CancellationToken cancellationToken)
     {
-        if (_synced)
-        {
-            return;
-        }
+        if (_synced) return;
 
         await _syncLock.WaitAsync(cancellationToken);
         try
         {
-            if (_synced)
-            {
-                return;
-            }
+            if (_synced) return;
 
             var chunks = await _chunkLoader.GetChunksAsync(cancellationToken);
             if (chunks.Count == 0)
@@ -97,47 +106,47 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
                 return;
             }
 
-            var existingHashes = await GetExistingHashesAsync(cancellationToken);
-            var desired = chunks
-                .Select(chunk => new
+            var existing = new Dictionary<string, string>(StringComparer.Ordinal);
+            using (var iterator = _container.GetItemQueryIterator<CosmosHashRecord>(
+                "SELECT c.id, c.source FROM c"))
+            {
+                while (iterator.HasMoreResults)
                 {
-                    Chunk = chunk,
-                    Hash = ComputeContentHash(chunk)
-                })
+                    var page = await iterator.ReadNextAsync(cancellationToken);
+                    foreach (var doc in page)
+                        existing[doc.Id] = doc.Source;
+                }
+            }
+
+            var desired = chunks
+                .Select(c => new { Chunk = c, Hash = ComputeContentHash(c) })
                 .ToList();
 
-            var desiredHashSet = desired.Select(d => d.Hash).ToHashSet(StringComparer.Ordinal);
-            var staleHashes = existingHashes.Keys.Where(h => !desiredHashSet.Contains(h)).ToList();
+            var desiredHashes = desired.Select(d => d.Hash).ToHashSet(StringComparer.Ordinal);
 
-            if (staleHashes.Count > 0)
+            var deletedCount = 0;
+            foreach (var (id, source) in existing)
             {
-                foreach (var hash in staleHashes)
+                if (!desiredHashes.Contains(id))
                 {
                     try
                     {
-                        var itemId = existingHashes[hash];
-                        await _container.DeleteItemAsync<KnowledgeDocument>(
-                            itemId.ToString(),
-                            new PartitionKey(staleHashes.FirstOrDefault() ?? "unknown"),
-                            cancellationToken: cancellationToken);
+                        await _container.DeleteItemAsync<CosmosKnowledgeDocument>(
+                            id, new PartitionKey(source), cancellationToken: cancellationToken);
+                        deletedCount++;
                     }
-                    catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
-                    {
-                        // Already deleted
-                    }
+                    catch (CosmosException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { }
                 }
             }
 
             var insertedCount = 0;
             foreach (var item in desired)
             {
-                if (existingHashes.ContainsKey(item.Hash))
-                {
+                if (existing.ContainsKey(item.Hash))
                     continue;
-                }
 
                 var embedding = await _embeddingGenerator.GenerateEmbeddingAsync(
-                    FormatChunkForEmbedding(item.Chunk),
+                    $"{item.Chunk.Source} | {item.Chunk.Section}\n\n{item.Chunk.Content}",
                     cancellationToken);
 
                 if (embedding.Length != ExpectedVectorDimensions)
@@ -146,98 +155,31 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
                         $"Embedding dimension mismatch for '{item.Chunk.Source}': expected {ExpectedVectorDimensions}, got {embedding.Length}.");
                 }
 
-                var document = new KnowledgeDocument
+                var doc = new CosmosKnowledgeDocument
                 {
-                    Id = Guid.NewGuid(),
+                    Id = item.Hash,
                     Source = item.Chunk.Source,
                     Section = item.Chunk.Section,
                     Content = item.Chunk.Content,
                     ContentHash = item.Hash,
-                    Embedding = embedding
+                    Embedding = embedding,
+                    UpdatedAtUtc = DateTime.UtcNow
                 };
 
-                await _container.CreateItemAsync(document, new PartitionKey(document.Source), cancellationToken: cancellationToken);
+                await _container.UpsertItemAsync(
+                    doc, new PartitionKey(doc.Source), cancellationToken: cancellationToken);
                 insertedCount++;
             }
 
             _synced = true;
-
             _logger.LogInformation(
                 "Cosmos DB vector store synced: {TotalChunks} chunks ({Inserted} inserted, {Deleted} deleted).",
-                desired.Count,
-                insertedCount,
-                staleHashes.Count);
+                desired.Count, insertedCount, deletedCount);
         }
         finally
         {
             _syncLock.Release();
         }
-    }
-
-    private async Task<IReadOnlyList<KnowledgeMatch>> QueryVectorMatchesAsync(
-        float[] queryEmbedding,
-        int limit,
-        CancellationToken cancellationToken)
-    {
-        var queryText = $@"
-            SELECT TOP @limit 
-                c.source AS Source,
-                c.section AS Section,
-                c.content AS Content,
-                VectorDistance(c.embedding, @queryVector) AS Similarity
-            FROM c
-            WHERE VectorDistance(c.embedding, @queryVector) > @minSimilarity
-            ORDER BY VectorDistance(c.embedding, @queryVector)";
-
-        var queryDefinition = new QueryDefinition(queryText)
-            .WithParameter("@limit", limit)
-            .WithParameter("@queryVector", queryEmbedding)
-            .WithParameter("@minSimilarity", _minSimilarity);
-
-        var matches = new List<KnowledgeMatch>();
-        using var feedIterator = _container.GetItemQueryIterator<KnowledgeMatchResult>(queryDefinition);
-
-        while (feedIterator.HasMoreResults)
-        {
-            var response = await feedIterator.ReadNextAsync(cancellationToken);
-            foreach (var item in response)
-            {
-                matches.Add(new KnowledgeMatch(
-                    item.Source,
-                    item.Section,
-                    item.Content,
-                    Math.Round(item.Similarity, 4)));
-            }
-        }
-
-        return matches;
-    }
-
-    private async Task<Dictionary<string, Guid>> GetExistingHashesAsync(CancellationToken cancellationToken)
-    {
-        var hashes = new Dictionary<string, Guid>(StringComparer.Ordinal);
-
-        var query = new QueryDefinition("SELECT c.id, c.contentHash FROM c");
-        using var feedIterator = _container.GetItemQueryIterator<ContentHashResult>(query);
-
-        while (feedIterator.HasMoreResults)
-        {
-            var response = await feedIterator.ReadNextAsync(cancellationToken);
-            foreach (var item in response)
-            {
-                if (!string.IsNullOrWhiteSpace(item.ContentHash))
-                {
-                    hashes[item.ContentHash.Trim()] = Guid.Parse(item.Id);
-                }
-            }
-        }
-
-        return hashes;
-    }
-
-    private static string FormatChunkForEmbedding(KnowledgeChunk chunk)
-    {
-        return $"{chunk.Source} | {chunk.Section}\n\n{chunk.Content}";
     }
 
     private static string ComputeContentHash(KnowledgeChunk chunk)
@@ -247,27 +189,28 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
         return Convert.ToHexString(bytes);
     }
 
-    private sealed class KnowledgeDocument
+    private sealed class CosmosHashRecord
     {
-        public Guid Id { get; set; }
-        public string Source { get; set; } = string.Empty;
-        public string Section { get; set; } = string.Empty;
-        public string Content { get; set; } = string.Empty;
-        public string ContentHash { get; set; } = string.Empty;
-        public float[] Embedding { get; set; } = Array.Empty<float>();
+        [JsonProperty("id")] public string Id { get; init; } = string.Empty;
+        [JsonProperty("source")] public string Source { get; init; } = string.Empty;
     }
 
-    private sealed class ContentHashResult
+    private sealed class CosmosSearchResult
     {
-        public string Id { get; set; } = string.Empty;
-        public string ContentHash { get; set; } = string.Empty;
+        [JsonProperty("source")] public string Source { get; init; } = string.Empty;
+        [JsonProperty("section")] public string Section { get; init; } = string.Empty;
+        [JsonProperty("content")] public string Content { get; init; } = string.Empty;
+        [JsonProperty("similarity")] public double Similarity { get; init; }
     }
 
-    private sealed class KnowledgeMatchResult
+    private sealed class CosmosKnowledgeDocument
     {
-        public string Source { get; set; } = string.Empty;
-        public string Section { get; set; } = string.Empty;
-        public string Content { get; set; } = string.Empty;
-        public double Similarity { get; set; }
+        [JsonProperty("id")] public string Id { get; init; } = string.Empty;
+        [JsonProperty("source")] public string Source { get; init; } = string.Empty;
+        [JsonProperty("section")] public string Section { get; init; } = string.Empty;
+        [JsonProperty("content")] public string Content { get; init; } = string.Empty;
+        [JsonProperty("contentHash")] public string ContentHash { get; init; } = string.Empty;
+        [JsonProperty("embedding")] public float[] Embedding { get; init; } = Array.Empty<float>();
+        [JsonProperty("updatedAtUtc")] public DateTime UpdatedAtUtc { get; init; }
     }
 }

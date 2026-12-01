@@ -86,11 +86,70 @@ namespace ExpenseTracker.API.Services
                 parts = new object[] { new { text = request.Message } }
             });
 
+            // Guarantee RAG retrieval for informational questions (mirrors OllamaService)
+            var isKnowledgeQuestion = CopilotResponseSanitizer.IsKnowledgeQuestion(request.Message);
+            string? retrievedKnowledgeContext = null;
+            if (isKnowledgeQuestion)
+            {
+                var queryArgs = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["query"] = request.Message
+                };
+
+                McpToolResponse knowledgeResult;
+                try
+                {
+                    knowledgeResult = await _mcpClient.CallToolAsync("search_knowledge", queryArgs, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Execution of MCP tool search_knowledge failed");
+                    return new CopilotChatResponse(
+                        Success: false,
+                        Reply: "Unable to retrieve application guidance right now. Please ensure the MCP server and Ollama embedding model are running.",
+                        ToolsExecuted: toolsExecuted,
+                        Error: ex.Message);
+                }
+
+                toolsExecuted.Add(new ExecutedToolDto(
+                    ToolName: "search_knowledge",
+                    ArgumentsJson: JsonSerializer.Serialize(queryArgs),
+                    Output: knowledgeResult.Output,
+                    Success: knowledgeResult.Success));
+
+                if (!knowledgeResult.Success)
+                {
+                    return new CopilotChatResponse(
+                        Success: false,
+                        Reply: "Unable to retrieve application guidance right now.",
+                        ToolsExecuted: toolsExecuted,
+                        Error: knowledgeResult.Output);
+                }
+
+                retrievedKnowledgeContext =
+                    "\n\nRetrieved ExpenseTracker application guidance for the user's question. " +
+                    "Answer using ONLY the facts below and do not invent commands, flags, or unsupported steps:\n\n" +
+                    knowledgeResult.Output;
+            }
+
             var activeModel = configuredModel;
             const int maxTurns = 5;
 
             for (var turn = 0; turn < maxTurns; turn++)
             {
+                var systemPrompt =
+                    "You are Expense Copilot, an AI assistant for the ExpenseTracker application. " +
+                    $"Today's date is {DateTime.Today:yyyy-MM-dd}. " +
+                    "You help users inspect their spending summary, list expenses, look up categories, " +
+                    "and record, update, or delete expenses using the provided tools. " +
+                    "Before calling add_expense or update_expense, always call get_categories first to choose the most appropriate categoryId and its matching child subCategoryId. Never guess IDs. " +
+                    "If required details for adding, updating, or deleting an expense (such as title, amount, or which specific expense) are missing or ambiguous, ask the user for clarification instead of guessing. " +
+                    "Use search_knowledge for app guidance; never use knowledge docs as proof of totals. " +
+                    "Never mention internal tool names, function names, or internal database IDs (such as expense ID, category ID, or subcategory ID) in your final answer. " +
+                    "Always call the appropriate tool when the user asks about their financial data rather than guessing. " +
+                    "Format dollar amounts with $. Be concise, clear, and helpful." +
+                    (retrievedKnowledgeContext ?? string.Empty);
+
                 var payload = new
                 {
                     system_instruction = new
@@ -99,20 +158,12 @@ namespace ExpenseTracker.API.Services
                         {
                             new
                             {
-                                text = "You are Expense Copilot, an AI assistant for the ExpenseTracker application. " +
-                                       $"Today's date is {DateTime.Today:yyyy-MM-dd}. " +
-                                       "You help users inspect their spending summary, list expenses, look up categories, " +
-                                       "and record, update, or delete expenses using the provided tools. " +
-                                       "Before calling add_expense or update_expense, always call get_categories first to choose the most appropriate categoryId and its matching child subCategoryId. Never guess IDs. " +
-                                       "If required details for adding, updating, or deleting an expense (such as title, amount, or which specific expense) are missing or ambiguous, ask the user for clarification instead of guessing. " +
-                                       "Never mention internal tool names, function names, or internal database IDs (such as expense ID, category ID, or subcategory ID) in your final answer. " +
-                                       "Always call the appropriate tool when the user asks about their financial data rather than guessing. " +
-                                       "Format dollar amounts with $. Be concise, clear, and helpful."
+                                text = systemPrompt
                             }
                         }
                     },
                     contents,
-                    tools = GetToolDeclarations()
+                    tools = GetToolDeclarations(isKnowledgeQuestion)
                 };
 
                 var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{activeModel}:generateContent?key={apiKey}";
@@ -289,14 +340,41 @@ namespace ExpenseTracker.API.Services
                 ToolsExecuted: toolsExecuted);
         }
 
-        private static object[] GetToolDeclarations()
+        private static object[] GetToolDeclarations(bool knowledgeOnly = false)
         {
+            var searchKnowledgeTool = new
+            {
+                name = "search_knowledge",
+                description = "Searches ExpenseTracker guidance and help documents. Use this for explanations and application guidance, not live expense totals.",
+                parameters = new
+                {
+                    type = "OBJECT",
+                    properties = new Dictionary<string, object>
+                    {
+                        ["query"] = new { type = "STRING", description = "The user's question or topic to search for." }
+                    },
+                    required = new[] { "query" }
+                }
+            };
+
+            if (knowledgeOnly)
+            {
+                return new object[]
+                {
+                    new
+                    {
+                        function_declarations = new object[] { searchKnowledgeTool }
+                    }
+                };
+            }
+
             return new object[]
             {
                 new
                 {
                     function_declarations = new object[]
                     {
+                        searchKnowledgeTool,
                         new
                         {
                             name = "get_spending_summary",

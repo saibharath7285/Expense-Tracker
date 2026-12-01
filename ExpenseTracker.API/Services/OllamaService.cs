@@ -65,7 +65,7 @@ namespace ExpenseTracker.API.Services
             });
 
             // 5. Dynamically discover tools from the MCP Server (Single Source of Truth)
-            var isKnowledgeQuestion = IsKnowledgeQuestion(request.Message);
+            var isKnowledgeQuestion = CopilotResponseSanitizer.IsKnowledgeQuestion(request.Message);
             object[] toolDeclarations;
             try
             {
@@ -279,7 +279,7 @@ namespace ExpenseTracker.API.Services
 
             messages.Add(new { role = "user", content = request.Message });
 
-            var isKnowledgeQuestion = IsKnowledgeQuestion(request.Message);
+            var isKnowledgeQuestion = CopilotResponseSanitizer.IsKnowledgeQuestion(request.Message);
             var toolDeclarations = await _mcpClient.GetToolDeclarationsAsync(cancellationToken);
 
             if (isKnowledgeQuestion)
@@ -463,57 +463,6 @@ namespace ExpenseTracker.API.Services
                     content = toolResult.Output
                 });
             }
-        }
-
-        private static bool IsKnowledgeQuestion(string message)
-        {
-            var normalized = Regex.Replace(
-                    message.Trim(),
-                    @"\s+",
-                    " ")
-                .ToLowerInvariant();
-
-            if (string.IsNullOrWhiteSpace(normalized))
-            {
-                return false;
-            }
-
-            var mutationPrefixes = new[]
-            {
-                "add ", "record ", "create ", "update ", "delete ", "remove "
-            };
-
-            if (mutationPrefixes.Any(normalized.StartsWith))
-            {
-                return false;
-            }
-
-            var knowledgePrefixes = new[]
-            {
-                "what information",
-                "what details",
-                "what do i need",
-                "what is needed",
-                "how do i ",
-                "how can i ",
-                "how should i ",
-                "how to ",
-                "explain how ",
-                "tell me how ",
-                "guide me ",
-                "what does ",
-                "do i need ",
-                "can i skip ",
-                "can i leave ",
-                "is this required",
-                "is this optional",
-                "what is required",
-                "what is optional",
-                "which fields are required",
-                "which fields are optional"
-            };
-
-            return knowledgePrefixes.Any(normalized.StartsWith);
         }
 
         private static bool IsMutationNeedingExpenseLookup(string message) =>

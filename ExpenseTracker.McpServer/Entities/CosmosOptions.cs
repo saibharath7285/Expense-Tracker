@@ -20,13 +20,13 @@ public sealed class CosmosOptions
 
     /// <summary>
     /// Database name to use for storing knowledge chunks.
-    /// Defaults to "ExpenseTracker" if not specified.
+    /// Defaults to "ExpenseTrackerDb" if not specified.
     /// </summary>
-    public string DatabaseId { get; set; } = "ExpenseTracker";
+    public string DatabaseName { get; set; } = "ExpenseTrackerDb";
 
     /// <summary>
     /// Container name for knowledge chunks.
-    /// Defaults to "knowledge" if not specified.
+    /// Defaults to "KnowledgeChunks" if not specified.
     /// </summary>
-    public string ContainerId { get; set; } = "knowledge";
+    public string ContainerName { get; set; } = "KnowledgeChunks";
 }

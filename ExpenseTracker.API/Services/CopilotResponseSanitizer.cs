@@ -61,4 +61,60 @@ public static class CopilotResponseSanitizer
 
         return sanitized.Trim();
     }
+
+    public static bool IsKnowledgeQuestion(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return false;
+        }
+
+        var normalized = Regex.Replace(
+                message.Trim(),
+                @"\s+",
+                " ")
+            .ToLowerInvariant();
+
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return false;
+        }
+
+        var mutationPrefixes = new[]
+        {
+            "add ", "record ", "create ", "update ", "delete ", "remove "
+        };
+
+        if (mutationPrefixes.Any(normalized.StartsWith))
+        {
+            return false;
+        }
+
+        var knowledgePrefixes = new[]
+        {
+            "what information",
+            "what details",
+            "what do i need",
+            "what is needed",
+            "how do i ",
+            "how can i ",
+            "how should i ",
+            "how to ",
+            "explain how ",
+            "tell me how ",
+            "guide me ",
+            "what does ",
+            "do i need ",
+            "can i skip ",
+            "can i leave ",
+            "is this required",
+            "is this optional",
+            "what is required",
+            "what is optional",
+            "which fields are required",
+            "which fields are optional"
+        };
+
+        return knowledgePrefixes.Any(normalized.StartsWith);
+    }
 }
