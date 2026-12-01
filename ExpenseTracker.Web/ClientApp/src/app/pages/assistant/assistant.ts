@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
 import {
+  AfterViewInit,
   ChangeDetectorRef,
   Component,
   DestroyRef,
@@ -40,19 +41,42 @@ interface AssistantMessage {
   templateUrl: './assistant.html',
   styleUrl: './assistant.scss',
 })
-export class AssistantComponent {
+export class AssistantComponent implements AfterViewInit {
   @ViewChild('manualMessageContainer')
   private manualMessageContainer?: ElementRef<HTMLElement>;
 
   @ViewChild('copilotMessageContainer')
   private copilotMessageContainer?: ElementRef<HTMLElement>;
 
-  activeTab: 'copilot' | 'manual' = 'copilot';
+  get activeTab(): 'copilot' | 'manual' {
+    return this.copilotService.activeTab;
+  }
+  set activeTab(value: 'copilot' | 'manual') {
+    this.copilotService.activeTab = value;
+  }
 
-  // Copilot State
-  copilotMessages: ChatMessage[] = [];
-  copilotInput = '';
-  isCopilotLoading = false;
+  // Copilot State (persisted in CopilotService across route changes)
+  get copilotMessages(): ChatMessage[] {
+    return this.copilotService.messages;
+  }
+  set copilotMessages(value: ChatMessage[]) {
+    this.copilotService.messages = value;
+  }
+
+  get copilotInput(): string {
+    return this.copilotService.draftInput;
+  }
+  set copilotInput(value: string) {
+    this.copilotService.draftInput = value;
+  }
+
+  get isCopilotLoading(): boolean {
+    return this.copilotService.isLoading;
+  }
+  set isCopilotLoading(value: boolean) {
+    this.copilotService.isLoading = value;
+  }
+
   expandedTools: Record<string, boolean> = {};
 
   readonly quickPrompts: string[] = [
@@ -132,6 +156,7 @@ export class AssistantComponent {
   private readonly formBuilder = inject(FormBuilder);
   private readonly destroyRef = inject(DestroyRef);
   private readonly copilotService = inject(CopilotService);
+  private isDestroyed = false;
 
   readonly form = this.formBuilder.group({
     toolName: ['get_expenses', Validators.required],
@@ -141,7 +166,17 @@ export class AssistantComponent {
   constructor(
     private readonly mcpTestService: McpTestService,
     private readonly cdr: ChangeDetectorRef,
-  ) {}
+  ) {
+    this.destroyRef.onDestroy(() => {
+      this.isDestroyed = true;
+    });
+  }
+
+  ngAfterViewInit(): void {
+    if (this.copilotMessages.length > 0) {
+      this.scrollCopilotToBottom();
+    }
+  }
 
   get selectedTool(): McpToolDefinition | undefined {
     return this.tools.find((tool) => tool.name === this.form.controls.toolName.value);
@@ -194,48 +229,55 @@ export class AssistantComponent {
       history: history.slice(0, -1),
     };
 
-    let assistantMsg: ChatMessage | null = null;
-
     this.copilotService
-      .chatStream(
-        request,
-        (token) => {
-          if (!assistantMsg) {
-            assistantMsg = {
+      .chat(request)
+      .pipe(
+        finalize(() => {
+          this.isCopilotLoading = false;
+          this.refreshView();
+          this.scrollCopilotToBottom();
+        }),
+      )
+      .subscribe({
+        next: (response) => {
+          if (response.success) {
+            this.copilotMessages.push({
               id: crypto.randomUUID(),
               role: 'assistant',
-              content: '',
+              content: response.reply,
               timestamp: new Date(),
-            };
-            this.copilotMessages.push(assistantMsg);
+            });
+          } else {
+            this.copilotMessages.push({
+              id: crypto.randomUUID(),
+              role: 'error',
+              content: response.error || response.reply || 'Copilot request failed.',
+              timestamp: new Date(),
+            });
           }
-          assistantMsg.content += token;
-          this.cdr.detectChanges();
+          this.refreshView();
           this.scrollCopilotToBottom();
         },
-        (sanitizedReply) => {
-          if (assistantMsg) {
-            assistantMsg.content = sanitizedReply;
-            this.cdr.detectChanges();
-          }
-        },
-      )
-      .catch((err) => {
-        if (!assistantMsg) {
+        error: (err) => {
           this.copilotMessages.push({
             id: crypto.randomUUID(),
             role: 'error',
             content:
-              err?.message || 'Could not connect to Copilot. Please check your API settings.',
+              err?.error?.detail ||
+              err?.message ||
+              'Could not connect to Copilot. Please check your API settings.',
             timestamp: new Date(),
           });
-        }
-      })
-      .finally(() => {
-        this.isCopilotLoading = false;
-        this.cdr.detectChanges();
-        this.scrollCopilotToBottom();
+          this.refreshView();
+          this.scrollCopilotToBottom();
+        },
       });
+  }
+
+  private refreshView(): void {
+    if (!this.isDestroyed) {
+      this.cdr.detectChanges();
+    }
   }
 
   private scrollCopilotToBottom(): void {

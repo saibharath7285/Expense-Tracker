@@ -55,7 +55,7 @@ public static class CopilotResponseSanitizer
 
         sanitized = Regex.Replace(
             sanitized,
-            @"\s*\bwith\s+(?:expense\s+|category\s+|subcategory\s+)?ID\s+\d+\b",
+            @"\s*\bwith\s+(?:(?:a|an|the)\s+)?(?:expense\s+|category\s+|subcategory\s+)?ID\s*(?:of\s+|is\s+|:?\s*)\d+\b",
             string.Empty,
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
