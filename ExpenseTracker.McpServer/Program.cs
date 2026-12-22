@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using ModelContextProtocol.AspNetCore;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 // Check for setup mode
@@ -48,6 +49,8 @@ builder.Services.AddMcpServer()
     .WithTools<KnowledgeTools>();
 
 var app = builder.Build();
+
+app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 
 app.MapMcp("/mcp");
 
