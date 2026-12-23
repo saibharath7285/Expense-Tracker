@@ -38,7 +38,7 @@ builder.Services.AddSwaggerGen();
 
 builder.Services.RegisterDataContext(builder.Configuration);
 builder.Services.RegisterRepositories();
-builder.Services.RegisterServices();
+builder.Services.RegisterServices(builder.Configuration);
 
 var mcpServerUrl =
     builder.Configuration["Mcp:ServerUrl"]

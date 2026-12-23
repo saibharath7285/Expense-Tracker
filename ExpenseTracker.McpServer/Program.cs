@@ -25,7 +25,7 @@ if (string.IsNullOrEmpty(builder.Configuration["urls"]))
 // 1. Wire database, repositories, services, and RAG knowledge services
 builder.Services.RegisterDataContext(builder.Configuration);
 builder.Services.RegisterRepositories();
-builder.Services.RegisterServices();
+builder.Services.RegisterServices(builder.Configuration);
 builder.Services.RegisterKnowledgeServices(builder.Configuration);
 
 // 2. Register MCP Server with stateless Streamable HTTP transport and tools

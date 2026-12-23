@@ -40,6 +40,7 @@ public static class KnowledgeRegistration
         // Register SQL Server vector knowledge search service
         services.AddSingleton<IKnowledgeSearchService>(serviceProvider =>
         {
+
             var embeddingGenerator = serviceProvider.GetRequiredService<IEmbeddingGenerator>();
             var chunkLoader = serviceProvider.GetRequiredService<MarkdownKnowledgeLoader>();
             var knowledgeOptions = serviceProvider.GetRequiredService<IOptions<KnowledgeOptions>>();
@@ -50,6 +51,24 @@ public static class KnowledgeRegistration
                     "SQL Server connection string 'AdventureWorksConnection' is not configured.");
 
             var sqlLogger = serviceProvider.GetRequiredService<ILogger<SqlKnowledgeSearchService>>();
+
+            var config = serviceProvider.GetRequiredService<IConfiguration>();
+            var provider = config["Database:Provider"] ?? "SqlServer";
+
+            if (provider.Equals("Postgres", StringComparison.OrdinalIgnoreCase))
+            {
+                var pgConnectionString = config.GetConnectionString("PostgresConnection")
+                    ?? config.GetConnectionString("AdventureWorksConnection")
+                    ?? throw new InvalidOperationException("PostgreSQL connection string is not configured.");
+
+                var pgLogger = serviceProvider.GetRequiredService<ILogger<PostgresKnowledgeSearchService>>();
+                return new PostgresKnowledgeSearchService(
+                    pgConnectionString,
+                    embeddingGenerator,
+                    chunkLoader,
+                    knowledgeOptions,
+                    pgLogger);
+            }
 
             return new SqlKnowledgeSearchService(
                 connectionString,
