@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
+AppContext.SetSwitch("Npgsql.EnableStoredProcedureCompatMode", true);
+
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,

@@ -3,6 +3,8 @@ using ExpenseTracker.API.Contracts;
 using ExpenseTracker.API.Services;
 using Microsoft.AspNetCore.HttpOverrides;
 
+AppContext.SetSwitch("Npgsql.EnableStoredProcedureCompatMode", true);
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Allow Angular frontend to call this API (configurable via Cors:AllowedOrigins)
