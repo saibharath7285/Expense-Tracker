@@ -9,7 +9,6 @@ namespace ExpenseTracker.API.AppStart
         {
             services.AddScoped<IExpenseTrackerService, ExpenseTrackerService>();
             services.AddHttpClient<ICopilotService, GeminiCopilotService>();
-            // services.AddHttpClient<ICopilotService, OllamaService>();
             return services;
         }
     }

@@ -63,7 +63,7 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
 
         var sql = new QueryDefinition(
             "SELECT TOP @limit c.source, c.section, c.content, " +
-            "VectorDistance(c.embedding, @queryVector) AS similarity " +
+            "VectorDistance(c.embedding, @queryVector) AS distance " +
             "FROM c " +
             "ORDER BY VectorDistance(c.embedding, @queryVector)")
             .WithParameter("@limit", resultLimit)
@@ -76,13 +76,15 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
             var page = await iterator.ReadNextAsync(cancellationToken);
             foreach (var item in page)
             {
-                if (item.Similarity >= _minSimilarity)
+                // Cosmos DB VectorDistance with cosine returns distance [0, 2] where 0 = identical.
+                var similarity = 1.0 - item.Distance;
+                if (similarity >= _minSimilarity)
                 {
                     matches.Add(new KnowledgeMatch(
                         item.Source,
                         item.Section,
                         item.Content,
-                        Math.Round(item.Similarity, 4)));
+                        Math.Round(similarity, 4)));
                 }
             }
         }
@@ -200,7 +202,7 @@ public sealed class CosmosKnowledgeSearchService : IKnowledgeSearchService
         [JsonProperty("source")] public string Source { get; init; } = string.Empty;
         [JsonProperty("section")] public string Section { get; init; } = string.Empty;
         [JsonProperty("content")] public string Content { get; init; } = string.Empty;
-        [JsonProperty("similarity")] public double Similarity { get; init; }
+        [JsonProperty("distance")] public double Distance { get; init; }
     }
 
     private sealed class CosmosKnowledgeDocument

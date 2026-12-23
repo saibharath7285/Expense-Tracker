@@ -3,6 +3,7 @@ using ExpenseTracker.McpServer.AppStart;
 using ExpenseTracker.McpServer.Setup;
 using ExpenseTracker.McpServer.Tools;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration;
 using ModelContextProtocol.AspNetCore;
 using Microsoft.AspNetCore.Hosting;
@@ -48,7 +49,16 @@ builder.Services.AddMcpServer()
     .WithTools<ExpenseTrackerTools>()
     .WithTools<KnowledgeTools>();
 
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 var app = builder.Build();
+
+app.UseForwardedHeaders();
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 

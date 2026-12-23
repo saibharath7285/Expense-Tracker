@@ -16,6 +16,7 @@ namespace ExpenseTracker.API.Controllers
             "add_expense",
             "update_expense",
             "delete_expense",
+            "search_knowledge",
         };
 
         private readonly IMcpTestClient _mcpClient;
@@ -66,7 +67,7 @@ namespace ExpenseTracker.API.Controllers
 
                 return Problem(
                     title: "MCP tool execution failed.",
-                    detail: exception.Message,
+                    detail: _environment.IsDevelopment() ? exception.Message : "Unable to execute the requested tool.",
                     statusCode: StatusCodes.Status502BadGateway);
             }
         }

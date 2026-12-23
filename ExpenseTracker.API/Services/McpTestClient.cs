@@ -32,7 +32,16 @@ public sealed class McpTestClient : IMcpTestClient
     {
         var client = await GetClientAsync(cancellationToken);
 
-        var result = await client.CallToolAsync(toolName, arguments, cancellationToken: cancellationToken);
+        CallToolResult result;
+        try
+        {
+            result = await client.CallToolAsync(toolName, arguments, cancellationToken: cancellationToken);
+        }
+        catch
+        {
+            await ResetClientAsync();
+            throw;
+        }
 
         var output = string.Join(Environment.NewLine, result.Content.OfType<TextContentBlock>().Select(content => content.Text));
 
@@ -58,6 +67,23 @@ public sealed class McpTestClient : IMcpTestClient
                 parameters = t.JsonSchema
             }
         }).ToArray();
+    }
+
+    private async Task ResetClientAsync()
+    {
+        await _initializationLock.WaitAsync();
+        try
+        {
+            if (_client is not null)
+            {
+                await _client.DisposeAsync();
+                _client = null;
+            }
+        }
+        finally
+        {
+            _initializationLock.Release();
+        }
     }
 
     private async Task<McpClient> GetClientAsync(CancellationToken cancellationToken)

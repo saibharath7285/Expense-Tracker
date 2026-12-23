@@ -66,10 +66,15 @@ public sealed class GeminiEmbeddingGenerator : IEmbeddingGenerator
             Encoding.UTF8,
             "application/json");
 
-        var url = $"v1beta/models/{_model}:embedContent?key={_apiKey}";
-        using var response = await _httpClient.PostAsync(
-            url,
-            requestContent,
+        var url = $"v1beta/models/{_model}:embedContent";
+        using var requestMessage = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = requestContent
+        };
+        requestMessage.Headers.Add("x-goog-api-key", _apiKey);
+
+        using var response = await _httpClient.SendAsync(
+            requestMessage,
             cancellationToken);
 
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);

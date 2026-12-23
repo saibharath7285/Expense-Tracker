@@ -10,8 +10,8 @@ namespace ExpenseTracker.McpServer.Setup;
 /// </summary>
 public static class CosmosSetupUtility
 {
-    private const string DatabaseId = "ExpenseTracker";
-    private const string ContainerId = "knowledge";
+    private const string DatabaseName = "ExpenseTrackerDb";
+    private const string ContainerName = "KnowledgeChunks";
     private const string PartitionKeyPath = "/source";
     private const int VectorDimensions = 768;
 
@@ -19,8 +19,8 @@ public static class CosmosSetupUtility
     {
         var endpoint = configuration["Cosmos:Endpoint"];
         var key = configuration["Cosmos:Key"];
-        var databaseId = configuration["Cosmos:DatabaseId"] ?? DatabaseId;
-        var containerId = configuration["Cosmos:ContainerId"] ?? ContainerId;
+        var databaseId = configuration["Cosmos:DatabaseName"] ?? DatabaseName;
+        var containerId = configuration["Cosmos:ContainerName"] ?? ContainerName;
 
         if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(key))
         {

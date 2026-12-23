@@ -86,7 +86,7 @@ namespace ExpenseTracker.API.Services
                 parts = new object[] { new { text = request.Message } }
             });
 
-            // Guarantee RAG retrieval for informational questions (mirrors OllamaService)
+            // Guarantee RAG retrieval for informational questions
             var isKnowledgeQuestion = CopilotResponseSanitizer.IsKnowledgeQuestion(request.Message);
             string? retrievedKnowledgeContext = null;
             if (isKnowledgeQuestion)
@@ -106,7 +106,7 @@ namespace ExpenseTracker.API.Services
                     _logger.LogError(ex, "Execution of MCP tool search_knowledge failed");
                     return new CopilotChatResponse(
                         Success: false,
-                        Reply: "Unable to retrieve application guidance right now. Please ensure the MCP server and Ollama embedding model are running.",
+                        Reply: "Unable to retrieve application guidance right now. Please ensure the MCP server and Gemini embedding configuration are available.",
                         ToolsExecuted: toolsExecuted,
                         Error: ex.Message);
                 }
@@ -166,75 +166,21 @@ namespace ExpenseTracker.API.Services
                     tools = GetToolDeclarations(isKnowledgeQuestion)
                 };
 
-                var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{activeModel}:generateContent?key={apiKey}";
                 var jsonBody = JsonSerializer.Serialize(payload);
+                var (responseBody, usedModel, errorResponse) =
+                    await SendGeminiRequestWithFallbackAsync(
+                        activeModel,
+                        apiKey,
+                        jsonBody,
+                        toolsExecuted,
+                        cancellationToken);
 
-                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, endpoint)
+                if (errorResponse is not null)
                 {
-                    Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
-                };
-
-                // Use a short 6-second timeout for standard heavy models, so we fall back quickly without hanging the UI
-                var attemptTimeout = activeModel.Contains("lite", StringComparison.OrdinalIgnoreCase)
-                    ? TimeSpan.FromSeconds(25)
-                    : TimeSpan.FromSeconds(6);
-
-                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                attemptCts.CancelAfter(attemptTimeout);
-
-                HttpResponseMessage response;
-                try
-                {
-                    response = await _httpClient.SendAsync(requestMessage, attemptCts.Token);
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    if (!activeModel.Contains("lite", StringComparison.OrdinalIgnoreCase))
-                    {
-                        _logger.LogWarning("Model {Model} timed out after {Sec}s. Falling back to gemini-flash-lite-latest...", activeModel, attemptTimeout.TotalSeconds);
-                        activeModel = "gemini-flash-lite-latest";
-                        turn--;
-                        continue;
-                    }
-
-                    return new CopilotChatResponse(
-                        Success: false,
-                        Reply: $"The request to Gemini ({activeModel}) timed out. Google's servers may be temporarily overloaded.",
-                        ToolsExecuted: toolsExecuted,
-                        Error: ex.Message);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Failed to connect to Gemini API.");
-                    return new CopilotChatResponse(
-                        Success: false,
-                        Reply: "Unable to reach the Gemini API service. Please verify your internet connection.",
-                        ToolsExecuted: toolsExecuted,
-                        Error: ex.Message);
+                    return errorResponse;
                 }
 
-                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-
-                // Handle 503 / 429 high demand fallback to gemini-flash-lite-latest
-                if ((response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable ||
-                     response.StatusCode == System.Net.HttpStatusCode.TooManyRequests) &&
-                    !activeModel.Contains("lite", StringComparison.OrdinalIgnoreCase))
-                {
-                    _logger.LogWarning("Model {Model} returned {Status}. Falling back to gemini-flash-lite-latest...", activeModel, response.StatusCode);
-                    activeModel = "gemini-flash-lite-latest";
-                    turn--; // Retry current turn with fallback model
-                    continue;
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    _logger.LogError("Gemini API error ({StatusCode}): {ResponseBody}", response.StatusCode, responseBody);
-                    return new CopilotChatResponse(
-                        Success: false,
-                        Reply: $"Gemini API returned an error ({response.StatusCode}): {ExtractErrorMessage(responseBody)}",
-                        ToolsExecuted: toolsExecuted,
-                        Error: responseBody);
-                }
+                activeModel = usedModel;
 
                 using var doc = JsonDocument.Parse(responseBody);
                 var root = doc.RootElement;
@@ -338,6 +284,98 @@ namespace ExpenseTracker.API.Services
                 Success: false,
                 Reply: "The assistant reached the maximum number of tool calls for this request.",
                 ToolsExecuted: toolsExecuted);
+        }
+
+        private async Task<(string ResponseBody, string UsedModel, CopilotChatResponse? ErrorResponse)>
+            SendGeminiRequestWithFallbackAsync(
+                string model,
+                string apiKey,
+                string jsonBody,
+                List<ExecutedToolDto> toolsExecuted,
+                CancellationToken cancellationToken)
+        {
+            const string fallbackModel = "gemini-flash-lite-latest";
+            var modelsToTry = model.Contains("lite", StringComparison.OrdinalIgnoreCase)
+                ? new[] { model }
+                : new[] { model, fallbackModel };
+
+            for (var i = 0; i < modelsToTry.Length; i++)
+            {
+                var currentModel = modelsToTry[i];
+                var hasFallback = i + 1 < modelsToTry.Length;
+                var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{currentModel}:generateContent";
+
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, endpoint)
+                {
+                    Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+                };
+                requestMessage.Headers.Add("x-goog-api-key", apiKey);
+
+                var attemptTimeout = currentModel.Contains("lite", StringComparison.OrdinalIgnoreCase)
+                    ? TimeSpan.FromSeconds(25)
+                    : TimeSpan.FromSeconds(8);
+
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attemptCts.CancelAfter(attemptTimeout);
+
+                HttpResponseMessage response;
+                try
+                {
+                    response = await _httpClient.SendAsync(requestMessage, attemptCts.Token);
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    if (hasFallback)
+                    {
+                        _logger.LogWarning("Model {Model} timed out after {Sec}s. Falling back to {Fallback}...", currentModel, attemptTimeout.TotalSeconds, fallbackModel);
+                        continue;
+                    }
+
+                    return (string.Empty, currentModel, new CopilotChatResponse(
+                        Success: false,
+                        Reply: $"The request to Gemini ({currentModel}) timed out. Google's servers may be temporarily overloaded.",
+                        ToolsExecuted: toolsExecuted,
+                        Error: ex.Message));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to connect to Gemini API.");
+                    return (string.Empty, currentModel, new CopilotChatResponse(
+                        Success: false,
+                        Reply: "Unable to reach the Gemini API service. Please verify your internet connection.",
+                        ToolsExecuted: toolsExecuted,
+                        Error: ex.Message));
+                }
+
+                var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+                if ((response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable ||
+                     response.StatusCode == System.Net.HttpStatusCode.TooManyRequests) &&
+                    hasFallback)
+                {
+                    response.Dispose();
+                    _logger.LogWarning("Model {Model} returned {Status}. Falling back to {Fallback}...", currentModel, response.StatusCode, fallbackModel);
+                    continue;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    response.Dispose();
+                    _logger.LogError("Gemini API error ({StatusCode}): {ResponseBody}", response.StatusCode, responseBody);
+                    return (string.Empty, currentModel, new CopilotChatResponse(
+                        Success: false,
+                        Reply: $"Gemini API returned an error ({response.StatusCode}): {ExtractErrorMessage(responseBody)}",
+                        ToolsExecuted: toolsExecuted,
+                        Error: responseBody));
+                }
+
+                response.Dispose();
+                return (responseBody, currentModel, null);
+            }
+
+            return (string.Empty, model, new CopilotChatResponse(
+                Success: false,
+                Reply: "Unable to complete request to Gemini API.",
+                ToolsExecuted: toolsExecuted));
         }
 
         private static object[] GetToolDeclarations(bool knowledgeOnly = false)

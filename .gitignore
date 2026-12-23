@@ -45,6 +45,7 @@ yarn-error.log*
 *.env
 *.env.*
 appsettings*.local.json
+*.zip
 
 # ==========================================
 # OS & Editor Specific

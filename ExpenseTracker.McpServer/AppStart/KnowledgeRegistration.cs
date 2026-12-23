@@ -14,31 +14,17 @@ public static class KnowledgeRegistration
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<OllamaOptions>(configuration.GetSection(OllamaOptions.SectionName));
         services.Configure<GeminiEmbeddingOptions>(configuration.GetSection(GeminiEmbeddingOptions.SectionName));
         services.Configure<KnowledgeOptions>(configuration.GetSection(KnowledgeOptions.SectionName));
         services.Configure<CosmosOptions>(configuration.GetSection(CosmosOptions.SectionName));
 
-        // Register embedding generator (comment/uncomment to switch between Gemini and Ollama, matching ServiceRegistration.cs)
+        // Register Gemini as the default embedding generator
         services.AddHttpClient<IEmbeddingGenerator, GeminiEmbeddingGenerator>((serviceProvider, httpClient) =>
         {
             var options = serviceProvider.GetRequiredService<IOptions<GeminiEmbeddingOptions>>().Value;
             httpClient.BaseAddress = new Uri("https://generativelanguage.googleapis.com/");
             httpClient.Timeout = TimeSpan.FromSeconds(options.EmbeddingTimeoutSeconds);
         });
-
-        // services.AddHttpClient<IEmbeddingGenerator, OllamaEmbeddingGenerator>((serviceProvider, httpClient) =>
-        // {
-        //     var options = serviceProvider.GetRequiredService<IOptions<OllamaOptions>>().Value;
-        //     if (!Uri.TryCreate(options.Endpoint, UriKind.Absolute, out var endpointUri) ||
-        //         (endpointUri.Scheme != Uri.UriSchemeHttp && endpointUri.Scheme != Uri.UriSchemeHttps))
-        //     {
-        //         throw new InvalidOperationException($"Invalid Ollama endpoint: '{options.Endpoint}'.");
-        //     }
-        //
-        //     httpClient.BaseAddress = new Uri(endpointUri, "/");
-        //     httpClient.Timeout = TimeSpan.FromSeconds(options.EmbeddingTimeoutSeconds);
-        // });
 
         // Register Markdown knowledge loader
         services.AddSingleton(serviceProvider =>

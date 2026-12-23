@@ -1,12 +1,12 @@
 using System;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ExpenseTracker.API.Contracts;
 using ExpenseTracker.API.Entities;
 using ExpenseTracker.API.Services;
-using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace ExpenseTracker.API.Controllers
@@ -16,13 +16,16 @@ namespace ExpenseTracker.API.Controllers
     public class CopilotController : ControllerBase
     {
         private readonly ICopilotService _copilotService;
+        private readonly IWebHostEnvironment _environment;
         private readonly ILogger<CopilotController> _logger;
 
         public CopilotController(
             ICopilotService copilotService,
+            IWebHostEnvironment environment,
             ILogger<CopilotController> logger)
         {
             _copilotService = copilotService;
+            _environment = environment;
             _logger = logger;
         }
 
@@ -49,52 +52,8 @@ namespace ExpenseTracker.API.Controllers
                 _logger.LogError(ex, "Copilot chat failed.");
                 return Problem(
                     title: "Copilot chat failed.",
-                    detail: ex.Message,
+                    detail: _environment.IsDevelopment() ? ex.Message : "An internal error occurred while processing your request.",
                     statusCode: 500);
-            }
-        }
-
-        [HttpPost("chat/stream")]
-        public async Task ChatStream(
-            [FromBody] CopilotChatRequest request,
-            CancellationToken cancellationToken)
-        {
-            if (request == null || string.IsNullOrWhiteSpace(request.Message))
-            {
-                Response.StatusCode = StatusCodes.Status400BadRequest;
-                await Response.WriteAsync("The chat message cannot be empty.", cancellationToken);
-                return;
-            }
-
-            Response.Headers.ContentType = "text/event-stream";
-            Response.Headers.CacheControl = "no-cache";
-
-            try
-            {
-                var fullReply = new System.Text.StringBuilder();
-                await foreach (var token in _copilotService.ChatStreamAsync(request, cancellationToken))
-                {
-                    fullReply.Append(token);
-                    var payload = JsonSerializer.Serialize(new { token });
-                    await Response.WriteAsync($"data: {payload}\n\n", cancellationToken);
-                    await Response.Body.FlushAsync(cancellationToken);
-                }
-
-                var sanitizedReply = CopilotResponseSanitizer.Sanitize(fullReply.ToString());
-                var donePayload = JsonSerializer.Serialize(new { done = true, sanitizedReply });
-                await Response.WriteAsync($"data: {donePayload}\n\n", cancellationToken);
-                await Response.Body.FlushAsync(cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // Client disconnected
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Copilot streaming chat failed.");
-                var errorPayload = JsonSerializer.Serialize(new { error = ex.Message });
-                await Response.WriteAsync($"data: {errorPayload}\n\n", cancellationToken);
-                await Response.Body.FlushAsync(cancellationToken);
             }
         }
     }
