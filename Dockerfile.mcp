@@ -1,0 +1,20 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+COPY ExpenseTracker.API/ExpenseTracker.API.csproj ExpenseTracker.API/
+COPY ExpenseTracker.McpServer/ExpenseTracker.McpServer.csproj ExpenseTracker.McpServer/
+RUN dotnet restore ExpenseTracker.McpServer/ExpenseTracker.McpServer.csproj
+
+COPY ExpenseTracker.API/ ExpenseTracker.API/
+COPY ExpenseTracker.McpServer/ ExpenseTracker.McpServer/
+COPY Knowledge/ Knowledge/
+RUN dotnet publish ExpenseTracker.McpServer/ExpenseTracker.McpServer.csproj -c Release -o /app/publish --no-restore -p:ErrorOnDuplicatePublishOutputFiles=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+
+ENV ASPNETCORE_URLS=http://+:8080
+EXPOSE 8080
+
+COPY --from=build /app/publish .
+ENTRYPOINT ["dotnet", "ExpenseTracker.McpServer.dll"]

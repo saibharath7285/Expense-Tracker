@@ -1,0 +1,11 @@
+@ExpenseTracker_HostAddress = http://localhost:5173
+
+GET {{ExpenseTracker_HostAddress}}/health
+Accept: application/json
+
+###
+
+GET {{ExpenseTracker_HostAddress}}/api/expensetracker/expenses
+Accept: application/json
+
+###
