@@ -44,9 +44,10 @@ var mcpServerUrl =
     builder.Configuration["Mcp:ServerUrl"]
     ?? builder.Configuration["Mcp:Endpoint"]
     ?? "http://localhost:5005/mcp";
+var mcpApiKey = builder.Configuration["Mcp:ApiKey"];
 
 builder.Services.AddSingleton<IMcpTestClient>(
-    new McpTestClient(mcpServerUrl));
+    new McpTestClient(mcpServerUrl, mcpApiKey));
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -58,6 +59,11 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+
+if (!app.Environment.IsDevelopment() && allowedOrigins.Length == 1 && allowedOrigins[0] == "*")
+{
+    app.Logger.LogWarning("CORS is configured with wildcard '*' outside Development. Restrict Cors:AllowedOrigins to your frontend origin.");
+}
 
 // Configure the HTTP request pipeline.
 var swaggerEnabled = app.Environment.IsDevelopment()

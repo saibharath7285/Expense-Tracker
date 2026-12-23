@@ -8,11 +8,12 @@ namespace ExpenseTracker.API.Services;
 public sealed class McpTestClient : IMcpTestClient
 {
     private readonly Uri _serverUri;
+    private readonly string? _apiKey;
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
 
     private McpClient? _client;
 
-    public McpTestClient(string serverUrl)
+    public McpTestClient(string serverUrl, string? apiKey = null)
     {
         if (string.IsNullOrWhiteSpace(serverUrl))
         {
@@ -26,6 +27,7 @@ public sealed class McpTestClient : IMcpTestClient
         }
 
         _serverUri = uri;
+        _apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey;
     }
 
     public async Task<McpToolResponse> CallToolAsync(string toolName, IReadOnlyDictionary<string, object?>? arguments, CancellationToken cancellationToken)
@@ -102,11 +104,21 @@ public sealed class McpTestClient : IMcpTestClient
                 return _client;
             }
 
-            var httpTransport = new HttpClientTransport(new HttpClientTransportOptions
+            var transportOptions = new HttpClientTransportOptions
             {
                 Endpoint = _serverUri,
                 TransportMode = HttpTransportMode.AutoDetect
-            });
+            };
+
+            if (_apiKey is not null)
+            {
+                transportOptions.AdditionalHeaders = new Dictionary<string, string>
+                {
+                    ["X-Mcp-Api-Key"] = _apiKey
+                };
+            }
+
+            var httpTransport = new HttpClientTransport(transportOptions);
 
             _client = await McpClient.CreateAsync(
                 httpTransport,
