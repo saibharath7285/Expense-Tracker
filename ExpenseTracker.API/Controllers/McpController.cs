@@ -60,10 +60,14 @@ namespace ExpenseTracker.API.Controllers
             }
             catch (Exception exception)
             {
+                var safeToolName = request.ToolName
+                    .Replace("\r", string.Empty, StringComparison.Ordinal)
+                    .Replace("\n", string.Empty, StringComparison.Ordinal);
+
                 _logger.LogError(
                     exception,
                     "MCP tool {ToolName} failed.",
-                    request.ToolName);
+                    safeToolName);
 
                 return Problem(
                     title: "MCP tool execution failed.",
